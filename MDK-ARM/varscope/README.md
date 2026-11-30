@@ -227,30 +227,66 @@ Info : [stm32f4x.cpu] Cortex-M4 r0p1 processor detected
 
 `2000f388` 是初始 SP，`0800025d` 是 Reset_Handler，两个都在 STM32F407 的合法范围内。
 
-### 另一种情况：`Entity not found`
+### 另一种情况：`Entity not found`（根因：WinUSB 接口 GUID 丢失）
 
 如果报错是这一组：
 
 ```
-Error: error reading data: Entity not found     ← 连续多次
+Warn : could not claim interface: Operation not supported or unimplemented on this platform
+Error: error reading data: Entity not found     ← 连续几十次
 Error: error writing data: Entity not found
 Error: CMSIS-DAP command CMD_INFO failed.
 ```
 
-那就**不是**残留进程问题，而是 **WinUSB 句柄失效**（`ERROR_NOT_FOUND`）。
-`Entity not found` 说明 USB 管道已经死了，命令根本发不出去。
+那就**不是**残留进程问题。注意第一行 `could not claim interface` ——
+libusb 无法接管 MI_00 接口，后面那些 `Entity not found` 都是连锁反应。
 
-排查顺序：
+用 pyOCD（它自带另一份 libusb，与 OpenOCD 完全独立）能复现同一处失败，
+说明是**驱动/注册表层面**的问题，跟 OpenOCD 无关：
 
-1. 先确认是不是残留进程：`清理残留 OpenOCD.cmd`，若显示无 openocd 而仍报这个错，就是句柄失效。
-2. 确认探针没坏：它的 HID 接口（MI_01）通常还是好的，可以用 hidapi 试写一帧，
-   `write` 返回 65 说明 HID 通道正常 —— 坏的只是 MI_00 的 WinUSB bulk 管道。
-3. 恢复办法，二选一：
-   - **把探针拔下来重插**（最可靠）
-   - 双击 **`重启调试器.cmd`**，让 Windows 重新枚举设备，不用动线（会弹 UAC）
+```python
+usb.util.claim_interface(dev, interface_number)
+# NotImplementedError: Operation not supported or unimplemented on this platform
+```
 
-**怎么造成的**：在 USB 传输进行中被 `taskkill /F` / `Stop-Process -Force` 强杀进程，
-WinUSB 管道容易卡死。所以调试时尽量让程序自己退出，不要强杀 `openocd.exe`。
+#### 真正的根因
+
+设备被重新枚举成了**新的注册表实例**，而新实例的
+`Device Parameters\DeviceInterfaceGUIDs` 缺失。对比本机两颗实例就很清楚：
+
+| MI_00 实例 | DeviceInterfaceGUIDs | 在用 |
+|---|---|---|
+| `8&3916d134&0&0000` | **缺失** | ✅ 当前 |
+| `8&3a3a7cbd&0&0000` | `{CDB3B5AD-293B-4663-AA36-1AAE46463776}` | ❌ 旧 USB 口 |
+
+两颗实例的驱动版本完全一样（`10.0.26100.9818`，Microsoft WinUsb Device），
+`VendorRevision` / `RevisionId` / `ExtPropDescSemaphore` 也都相同，
+**唯一差别就是这一项**。
+
+`{CDB3B5AD-293B-4663-AA36-1AAE46463776}` 是 CMSIS-DAP v2 的标准设备接口 GUID。
+它一旦缺失，WinUSB 就不再暴露该设备接口，`WinUsb_Initialize` 失败，
+libusb 的 `claim_interface` 便返回 `NOT_SUPPORTED`。
+
+#### 修复
+
+1. **先试最省的：换个 USB 口**。旧实例（有 GUID 的那个）对应的物理口可能还在，
+   插上去 Windows 会直接复用那份正确配置，不需要管理员权限。
+2. 换口无效就用 **`修复调试器.cmd`**（需要点 UAC 的「是」）：
+   它只做两件事 —— 把缺失的 `DeviceInterfaceGUIDs` 补回去，然后重启设备让设置生效。
+   脚本会自己复查，并通过 OpenOCD 实际连一次来确认结果。
+
+手工做法（等同）：注册表定位到
+`HKLM\SYSTEM\CurrentControlSet\Enum\USB\VID_FAED&PID_4870&MI_00\<在用实例>\Device Parameters`，
+新建 `多字符串值` 名为 `DeviceInterfaceGUIDs`，内容 `{CDB3B5AD-293B-4663-AA36-1AAE46463776}`，
+然后在设备管理器里禁用再启用该设备。
+
+#### 附：这条路的其它观测
+
+- 探针本身没坏：HID 接口（MI_01）用裸 hidapi `write` 返回 65 且能收到响应。
+- 但 OpenOCD 走 HID 后端也不行（xPack 0.12.0+dev 报
+  `hid_write/WaitForSingleObject (0x000003E5)` = `ERROR_IO_PENDING`，
+  这是它自带 hidapi 在 Windows 上的缺陷），所以 HID 不能当替代方案。
+- 结论：**必须把 MI_00 的 WinUSB 接口修好**，绕不过去。
 
 ## 附：早期一次误判（保留作记录）
 
