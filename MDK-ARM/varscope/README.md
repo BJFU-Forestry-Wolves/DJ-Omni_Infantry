@@ -202,13 +202,33 @@ VarScope 每次连接都会起一个 `openocd.exe` 子进程。旧版代码里�
 ```
 
 孤儿进程继续占着 USB 调试器，于是**之后每次连接都失败**，表现为「一打开就连不上」。
-增强版已修复这两处（`_terminate_process()` + try/except 兜底），并有回归测试
+增强版已修复两处（`_terminate_process()` + try/except 兜底），并有回归测试
 `tests/test_openocd_leak.py` 覆盖。
 
-### 已经中招了怎么办
+### 现在已全自动，不用手动清理
 
-双击 **`清理残留 OpenOCD.cmd`**，它会列出并结束所有 `openocd.exe`，然后回 VarScope 点「连接」即可。
-也可以在任务管理器里手动结束 `openocd.exe`。
+增强版在每次连接前会**自动清理残留进程**（`_cleanup_stale_processes()` + `_stale_openocd_pids()`）：
+检测到残留的 `openocd.exe` 就直接结束掉，再启动自己的，然后正常连接。
+日志里会出现一行 `[varscope] 检测到残留 openocd 进程 [...]，正在清理`。
+
+所以 `清理残留 OpenOCD.cmd` 现在只是**应急备份**，日常使用完全不需要点。
+回归测试 `tests/test_auto_cleanup.py` 会先人为制造一个占着调试器的残留进程，
+再验证 `connect()` 能自动清掉它并连上（实测 3.2 s 完成）。
+
+### 失败时软件会直接告诉你该做什么
+
+连接失败时，弹窗里除了 OpenOCD 原始日志，还会自动附一段中文诊断，
+按日志内容分支（`diagnose_openocd_failure()`）：
+
+| 日志特征 | 软件给出的动作 |
+|---|---|
+| `could not claim interface` | WinUSB 接口 GUID 丢失 → 跑 `修复调试器.cmd` |
+| `Entity not found` | USB 管道卡死 → 拔插调试器 |
+| `CMD_INFO failed` | 调试器不响应 → 先拔插 USB，再查目标板供电 |
+| `unable to find ... device` | 没找到调试器 → 检查 USB |
+
+能自动修的都自动修了；修不了的（涉及断电重启、管理员权限）会明确指向下一步，
+不用再自己翻日志判断。
 
 ### 如何确认是这个原因
 
