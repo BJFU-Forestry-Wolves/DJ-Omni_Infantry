@@ -227,6 +227,31 @@ Info : [stm32f4x.cpu] Cortex-M4 r0p1 processor detected
 
 `2000f388` 是初始 SP，`0800025d` 是 Reset_Handler，两个都在 STM32F407 的合法范围内。
 
+### 另一种情况：`Entity not found`
+
+如果报错是这一组：
+
+```
+Error: error reading data: Entity not found     ← 连续多次
+Error: error writing data: Entity not found
+Error: CMSIS-DAP command CMD_INFO failed.
+```
+
+那就**不是**残留进程问题，而是 **WinUSB 句柄失效**（`ERROR_NOT_FOUND`）。
+`Entity not found` 说明 USB 管道已经死了，命令根本发不出去。
+
+排查顺序：
+
+1. 先确认是不是残留进程：`清理残留 OpenOCD.cmd`，若显示无 openocd 而仍报这个错，就是句柄失效。
+2. 确认探针没坏：它的 HID 接口（MI_01）通常还是好的，可以用 hidapi 试写一帧，
+   `write` 返回 65 说明 HID 通道正常 —— 坏的只是 MI_00 的 WinUSB bulk 管道。
+3. 恢复办法，二选一：
+   - **把探针拔下来重插**（最可靠）
+   - 双击 **`重启调试器.cmd`**，让 Windows 重新枚举设备，不用动线（会弹 UAC）
+
+**怎么造成的**：在 USB 传输进行中被 `taskkill /F` / `Stop-Process -Force` 强杀进程，
+WinUSB 管道容易卡死。所以调试时尽量让程序自己退出，不要强杀 `openocd.exe`。
+
 ## 附：早期一次误判（保留作记录）
 
 最早排查时曾判定这颗 **Horco CMSIS-DAP v2**（`VID_FAED:PID_4870`，序列号 `507874000318`）
