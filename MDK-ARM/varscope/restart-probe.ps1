@@ -20,9 +20,9 @@ $isAdmin = ([Security.Principal.WindowsPrincipal] `
 
 if (-not $isAdmin) {
     Write-Host '需要管理员权限，正在请求提权...' -ForegroundColor Yellow
-    $args = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $PSCommandPath, '-VidPid', $VidPid)
+    $childArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $PSCommandPath, '-VidPid', $VidPid)
     try {
-        Start-Process -FilePath 'powershell.exe' -ArgumentList $args -Verb RunAs -Wait
+        Start-Process -FilePath 'powershell.exe' -ArgumentList $childArgs -Verb RunAs -Wait
     } catch {
         Write-Host '提权被取消或被拒绝。' -ForegroundColor Red
         exit 2
