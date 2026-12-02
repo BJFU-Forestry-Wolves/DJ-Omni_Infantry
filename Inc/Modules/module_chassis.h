@@ -60,6 +60,7 @@ extern volatile float Chassis_XtlCompPhase;
 extern volatile float Chassis_XtlCompVx;
 extern volatile float Chassis_XtlCompVy;
 extern volatile float Chassis_WheelBias[4];
+extern volatile float Chassis_WheelTrim[4];   // 四轮老化乘性增益补偿，1.0=不补偿；标定依据见 module_chassis.c 定义处
 
 void Chassis_InitChassis(void);
 

@@ -81,8 +81,8 @@
           </BeforeMake>
           <AfterMake>
             <RunUserProg1>1</RunUserProg1>
-            <RunUserProg2>0</RunUserProg2>
-            <UserProg1Name>powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File &quot;C:\Users\ghko5\Documents\Github\DJ-Omni_Infantry\MDK-ARM\varscope\sync-elf.ps1&quot; -Quiet</UserProg1Name>
+            <RunUserProg2>1</RunUserProg2>
+            <UserProg1Name>cmd /c copy /Y ".\gimbal_task\gimbal_task.axf" "..\gimbal_task.elf"</UserProg1Name>
             <UserProg2Name></UserProg2Name>
             <UserProg1Dos16Mode>0</UserProg1Dos16Mode>
             <UserProg2Dos16Mode>0</UserProg2Dos16Mode>
@@ -769,11 +769,6 @@
               <FileName>periph_motor.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\Src\Periphal\periph_motor.c</FilePath>
-            </File>
-            <File>
-              <FileName>periph_Ina226.c</FileName>
-              <FileType>1</FileType>
-              <FilePath>..\Src\Periphal\periph_Ina226.c</FilePath>
             </File>
             <File>
               <FileName>periph_autoaim.c</FileName>

@@ -14,6 +14,7 @@ VarScope 需要两样东西才能工作：**带 DWARF 的 `.elf`** 和 **OpenOCD
 | `keil-autosync.ps1` | 编译后钩子的开关实现 |
 | `setup-varscope.ps1` | 「初始化」的实现 |
 | `stm32f407-{stlink,daplink,jlink}.cfg` | 三种探针的 OpenOCD 配置 |
+| **`实时采集手册.md`** | **免 GUI 实时读固件变量**：命令行 OpenOCD + TCL RPC 的完整做法、地址表、15 条踩坑记录 |
 | `gimbal_task.elf` / `gc_chass.elf` | 由 `.axf` 复制而来（生成物，不入库） |
 | `varscope-history-autofit.patch` | 对 VarScope 源码的全部改动，可提给上游 |
 
@@ -164,7 +165,12 @@ Remove-Item "dist\VarScope\_internal\matplotlib","dist\VarScope\_internal\PIL" -
 
 ## 相关文档
 
-- `ARCHITECTURE.md`（仓库根目录）：工程整体架构
+- **`AI修改手册.md`（仓库根目录）★ 动代码前必读**：CubeMX 生成文件禁止手改（21 个文件的清单）、
+  GBK 编码规则、文件操作安全（曾因 PowerShell 别名 `rd`=`Remove-Item` 误删 3 个核心文件）、改动验证清单
+- `代码架构说明.md`（仓库根目录）：工程整体架构
+- **`实时采集手册.md`（本目录）**：不开 VarScope GUI，直接用命令行 OpenOCD + TCL RPC
+  实时读固件全局变量。含地址表、结构体字节偏移、完整采集脚本、15 条踩坑记录。
+  适合**脚本化 / AI 自动化采集**；日常人工调参仍建议用 VarScope GUI。
 - `tests/`：源码仓库里的回归测试
   - `test_auto_cleanup.py` 验证自动清理残留进程
   - `test_openocd_leak.py` 验证进程不泄漏

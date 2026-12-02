@@ -21,7 +21,7 @@ extern "C" {
 #define VOFA_DATAPACK_END       '\n'    /* VOFA命令帧尾 */
 #define VOFA_DATAPACK_MAXLEN    200     /* VOFA命令最大长度 */
 
-#define VOFA_JUSTFLOAT_CHANNEL_NUM  7       // 发送5个通道数据（对应原来的param1-param5）
+#define VOFA_JUSTFLOAT_CHANNEL_NUM  12      /* 2026-12-02: 9 -> 12（加四轮转速），通道定义见 app_Debug.c */
 #define VOFA_JUSTFLOAT_FLOAT_BYTES  4       // 每个float占4字节
 #define VOFA_JUSTFLOAT_TAIL_BYTES   4       // 帧尾占4字节
 #define VOFA_JUSTFLOAT_TOTAL_LEN    (VOFA_JUSTFLOAT_CHANNEL_NUM * VOFA_JUSTFLOAT_FLOAT_BYTES + VOFA_JUSTFLOAT_TAIL_BYTES)
@@ -40,13 +40,17 @@ extern uint16_t Uart6_Rx_Len;
 // 接收完成标志位（用于主循环/其他函数判断是否有新数据）
 extern uint8_t Uart6_Rx_Complete_Flag;
 extern volatile uint8_t g_uart6_print_flag ; 
+/* USART 句柄：裁判系统暂停期间 USART6 归 VOFA/Debug 使用。
+ * 注意它和 periph_referee.c 的 Const_Referee_UART_HANDLER 指向同一个 &huart6，
+ * 两者只能保留一个在收发，否则同一帧会被解析两次。 */
+extern UART_HandleTypeDef* Const_Debug_UART_HANDLER;
 
 uint16_t DMACurrentDataCounter(DMA_Stream_TypeDef *dma_stream);
 
 
 
 void usart_printf(const char *fmt,...);
-void Debug_Init();
+void Debug_Init(void);
 void Debug_RXCallback(UART_HandleTypeDef* huart);
 void vofa_justfloat_send(float *data_buf, uint8_t channel_num);
 

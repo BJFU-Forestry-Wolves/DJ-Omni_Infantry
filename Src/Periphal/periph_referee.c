@@ -247,7 +247,12 @@ void Referee_SendInteractiveData(uint16_t data_cmd_id, uint16_t receiver_ID, con
     *crc16_ptr = CRC_GetCRC16CheckSum(buf, 5 + 2 + *data_length_ptr, CRC16_INIT);
     
     uint16_t tx_size = 5 + 2 + *data_length_ptr + 2;
-    Uart_SendMessage(Const_Referee_UART_HANDLER, buf, tx_size, 100);
+    /* 2026-12-01：裁判系统暂停使用，USART6 让给 VOFA/Debug 调试通道。
+     * 裁判系统的所有 TX（Referee_Setup / Referee_Update / 按键 B/V 触发的绘制）
+     * 最终都走这一行，所以掐这一处即可，不必逐个改调用点。
+     * 恢复裁判系统时：把下面一行解开，并改回 app_init.c 的 Referee_InitReferee()。 */
+//    Uart_SendMessage(Const_Referee_UART_HANDLER, buf, tx_size, 100);
+    (void)tx_size;   /* 保留变量，避免 unused 警告 */
 }
 
 
@@ -362,6 +367,7 @@ void Referee_DecodeRefereeData(uint8_t* buff, uint16_t rxdatalen) {
     
     uint16_t data_length = (uint16_t) buff[2] << 8 | buff[1];
     uint8_t seq = buff[3];
+    (void)seq;                /* 序列号当前未参与逻辑，显式标注以消掉 #177 告警 */
 
     if (!CRC_VerifyCRC16CheckSum(buff, data_length + 9)) {
         referee->state          = Referee_STATE_ERROR;

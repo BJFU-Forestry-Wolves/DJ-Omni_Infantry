@@ -152,6 +152,11 @@ void dm_motor_ctrl_send(CAN_HandleTypeDef* hcan, DMmotor_t *motor)
 	switch(motor->ctrl.mode)
 	{
 		case mit_mode:
+			/* ★ 2026-12-02 最后一道软件防线（pitch 轴没有机械限位，DM 力矩足以绷断结构）：
+			 * 不管上游怎么算，打包发帧前再把位置目标夹进用户标定的安全范围。
+			 * 这是第 3 道，前面还有 GimbalPitch_SetPitchRef / GimbalPitch_Control 两道。 */
+			if (motor->ctrl.pos_set > Const_DMPITCH_UMAXANGLE) motor->ctrl.pos_set = Const_DMPITCH_UMAXANGLE;
+			if (motor->ctrl.pos_set < Const_DMPITCH_DMAXANGLE) motor->ctrl.pos_set = Const_DMPITCH_DMAXANGLE;
 			mit_ctrl(hcan, motor, motor->id, motor->ctrl.pos_set, motor->ctrl.vel_set, motor->ctrl.kp_set, motor->ctrl.kd_set, motor->ctrl.tor_set);
 			break;
 		case pos_mode:

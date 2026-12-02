@@ -56,6 +56,7 @@ osThreadId Remote_TaskHandHandle;
 osThreadId Gimbal_TaskHandHandle;
 osThreadId Referee_TaskHaHandle;
 osThreadId Chassis_TaskHanHandle;
+osThreadId Debug_TaskIDHandle;
 osTimerId SoftTimerHandle;
 
 /* Private function prototypes -----------------------------------------------*/
@@ -72,6 +73,7 @@ void Remote_Task(void const * argument);
 void Gimbal_Task(void const * argument);
 void Referee_Task(void const * argument);
 void Chassis_Task(void const * argument);
+void Debug_Task(void const * argument);
 void SoftTimerCallback(void const * argument);
 
 void MX_FREERTOS_Init(void); /* (MISRA C 2004 rule 8.1) */
@@ -175,6 +177,10 @@ void MX_FREERTOS_Init(void) {
   /* definition and creation of Chassis_TaskHan */
   osThreadDef(Chassis_TaskHan, Chassis_Task, osPriorityRealtime, 0, 128);
   Chassis_TaskHanHandle = osThreadCreate(osThread(Chassis_TaskHan), NULL);
+
+  /* definition and creation of Debug_TaskID */
+  osThreadDef(Debug_TaskID, Debug_Task, osPriorityNormal, 0, 256);
+  Debug_TaskIDHandle = osThreadCreate(osThread(Debug_TaskID), NULL);
 
   /* USER CODE BEGIN RTOS_THREADS */
   /* add threads, ... */
@@ -342,6 +348,24 @@ __weak void Chassis_Task(void const * argument)
     osDelay(1);
   }
   /* USER CODE END Chassis_Task */
+}
+
+/* USER CODE BEGIN Header_Debug_Task */
+/**
+* @brief Function implementing the Debug_TaskID thread.
+* @param argument: Not used
+* @retval None
+*/
+/* USER CODE END Header_Debug_Task */
+__weak void Debug_Task(void const * argument)
+{
+  /* USER CODE BEGIN Debug_Task */
+  /* Infinite loop */
+  for(;;)
+  {
+    osDelay(1);
+  }
+  /* USER CODE END Debug_Task */
 }
 
 /* SoftTimerCallback function */

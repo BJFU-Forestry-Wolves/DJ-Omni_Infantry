@@ -29,6 +29,8 @@
 #include "app_Debug.h"
 #include "app_remote.h"
 #include "app_autoaim.h"
+#include "module_gimbal.h"    /* GimbalYaw_SpdFFGain：FF= 在线命令用它 */
+#include "module_chassis.h"   /* Chassis_WheelBias / Chassis_WheelTrim for B1..B4 and K1..K4 */
 
 
 #define Const_Debug_RX_BUFF_LEN             	54
@@ -165,11 +167,20 @@ void vofa_set_data(uint8_t _rx_byte)
 
 static float vofa_get_data(uint8_t _head, uint8_t _end)
 {
-    char _VofaData[_end - (_head + 1)];
-    for(uint8_t i = 0; i < _end; i++)
-        _VofaData[i] = g_ucVofaBuf[i + _head + 1];
+    /* 2026-12-01 修（原实现有栈溢出）：
+     *   原: char _VofaData[_end-(_head+1)];   然后 for(i=0;i<_end;i++) 写入
+     *       -> 分配 len 字节，却写 _end 字节，越界覆盖 ISR 栈；
+     *          而且没有 '\0' 结尾，atof 会读到栈上的垃圾。
+     *   现: 固定小缓冲 + 按实际数字段长度拷贝 + 显式补 '\0'。
+     * 数字段 = '=' 之后到 '\n' 之前，即 [_head+1, _end-1]，长度 _end-(_head+1)。 */
+    char    numbuf[32];
+    uint8_t numlen = (uint8_t)((_end > (_head + 1u)) ? (_end - (_head + 1u)) : 0u);
 
-    return atof(_VofaData);
+    if (numlen >= (uint8_t)sizeof(numbuf)) return 0.0f;   /* 长度异常，丢弃 */
+    if (numlen > 0u) memcpy(numbuf, &g_ucVofaBuf[_head + 1u], numlen);
+    numbuf[numlen] = '\0';
+
+    return (float)atof(numbuf);
 }
 
 
@@ -182,9 +193,14 @@ static float vofa_get_data(uint8_t _head, uint8_t _end)
   */
 static void vofa_set_sram_data(uint8_t _head, float _data)
 {
-    uint8_t _id_pos1 = _head - 2;   /* 锟斤拷锟捷号的碉拷1位 - P/I/... */
-    uint8_t _id_pos2 = _head - 1;   /* 锟斤拷锟捷号的碉拷2位 - 1/2/3/4/...*/
+    uint8_t _id_pos1;
+    uint8_t _id_pos2;
 
+    /* 防 uint8_t 下溢：ID 在 = 前面，至少要有 2 个字符 */
+    if (_head < 2u) return;
+
+    _id_pos1 = _head - 2;   /* ID 第 1 位 - Y/S/P/A/M */
+    _id_pos2 = _head - 1;   /* ID 第 2 位 - P/S/I/M/A/D/K/T */
 
     /* P1 - g_tAnglePID.kp */
     if (g_ucVofaBuf[_id_pos1] == 'Y' && g_ucVofaBuf[_id_pos2] == 'P')
@@ -192,9 +208,48 @@ static void vofa_set_sram_data(uint8_t _head, float _data)
         YAKp = _data;
     }
     /* D1 - g_tAnglePID.kd */
-    else if (g_ucVofaBuf[_id_pos1] == 'Y' && g_ucVofaBuf[_id_pos2] == 'D')
+    else if (g_ucVofaBuf[_id_pos1] == 'Y' && g_ucVofaBuf[_id_pos2] == 'D')
+    {
+        YAKd = _data;
+    }
+
+    /* ---- 2026-12-01 新增：补齐 Yaw 两环的 ki / sum_max（原来根本没有入口） ----
+     *   命令格式与原来完全一致：  <ID>=<值>\n      例如  YM=60\n
+     *   YP / YD / YI / YM   Yaw 角度环 kp / kd / ki / sum_max
+     *   SK / SD / SI / SM   Yaw 速度环 kp / kd / ki / sum_max
+     *   PA / AP / PS / SP   Pitch 角度环 kp/kd、速度环 kp/kd（原有，未改）
+     *   MT                  视觉 yaw_predict 注入（原有，未改）
+     * 注意：Pitch 的 ki / sum_max 没加 —— Pitch 两路 PID 当前不参与控制（死代码）。
+     *
+     * ★ 验证「打开积分」的完整顺序（这是 Yaw 跟不上/越走越偏的头号怀疑）：
+     *   1) 先发 YM=60   让角度环积分有权限
+     *   2) 再发 SM=200  让速度环积分有权限
+     *   3) 观察波形 CH2（角度误差）是否停止累积
+     *   不想要了就发 YM=0 / SM=0 立刻退回原状态。
+     */
+    else if (g_ucVofaBuf[_id_pos1] == 'Y' && g_ucVofaBuf[_id_pos2] == 'I')
     {
-        YAKd = _data;
+        YAKi = _data;
+    }
+    else if (g_ucVofaBuf[_id_pos1] == 'Y' && g_ucVofaBuf[_id_pos2] == 'M')
+    {
+        YAKsum = _data;
+    }
+    else if (g_ucVofaBuf[_id_pos1] == 'S' && g_ucVofaBuf[_id_pos2] == 'K')
+    {
+        YSKp = _data;
+    }
+    else if (g_ucVofaBuf[_id_pos1] == 'S' && g_ucVofaBuf[_id_pos2] == 'D')
+    {
+        YSKd = _data;
+    }
+    else if (g_ucVofaBuf[_id_pos1] == 'S' && g_ucVofaBuf[_id_pos2] == 'I')
+    {
+        YSKi = _data;
+    }
+    else if (g_ucVofaBuf[_id_pos1] == 'S' && g_ucVofaBuf[_id_pos2] == 'M')
+    {
+        YSKsum = _data;
     }
     else if (g_ucVofaBuf[_id_pos1] == 'A' && g_ucVofaBuf[_id_pos2] == 'P')
     {
@@ -216,6 +271,95 @@ static void vofa_set_sram_data(uint8_t _head, float _data)
     {
         visionDataGet.yaw_angle.yaw_predict = _data;
     }
+    /* 2026-12-02 新增：FF = 底盘自转前馈增益 GimbalYaw_SpdFFGain
+     *   格式与其它命令完全一致：  FF=-0.0463\n
+     *   为什么加这个入口：跟随模式下 Chassis_Wz = 4.5*(limited_angle - 170.62)，
+     *   所以 ff = -0.0463*Wz = -0.2084*(相对角 - 170.62)，它已经不是前馈，
+     *   而是一根 0.21 输出/度的直通比例线。若底盘跟随环被静摩擦卡住不转，
+     *   这个 ff 会变成一个挂在那里的常值预压（偏 9 度就是 1.9 输出）。
+     *   判定用：跟随模式静止时发 FF=0
+     *     -> 若「长期顶住 ~2.0 输出 + 周期性小幅度震荡」一起消失 = 假前馈；
+     *     -> 若完全没变化 = 速度环积分(k=0.02,sum_max=150)在泵。
+     *   默认值不变（-0.04630），不发命令就等于没改任何控制律。 */
+    else if (g_ucVofaBuf[_id_pos1] == 'F' && g_ucVofaBuf[_id_pos2] == 'F')
+    {
+        GimbalYaw_SpdFFGain = _data;
+    }
+    /* 2026-12-02 新增：底盘四轮在线标定（不需要重烧就能重标小陀螺平移）
+     *
+     *   B1=..B4=  写 Chassis_WheelBias[0..3]   （加性偏置，修「四轮转速不一致」）
+     *   K1=..K4=  写 Chassis_WheelTrim[0..3]   （乘性增益，修「老化后整体变慢」）
+     *   下标顺序：1=右前 FR  2=左前 FL  3=左后 BL  4=右后 BR
+     *
+     * 用法：小陀螺静止采一份 12 通道数据 -> analyze-wheels.ps1 会直接打印
+     *       "proposed Chassis_WheelBias"，把四个值用 B1..B4 发进去即可现场验证。
+     * 注意：trim 会被 LimitMaxMin 钳在 [0.80, 1.25]；bias 无钳位，别填错数量级。
+     */
+    else if (g_ucVofaBuf[_id_pos1] == 'B')
+    {
+        switch (g_ucVofaBuf[_id_pos2])
+        {
+            case '1': Chassis_WheelBias[0] = _data; break;
+            case '2': Chassis_WheelBias[1] = _data; break;
+            case '3': Chassis_WheelBias[2] = _data; break;
+            case '4': Chassis_WheelBias[3] = _data; break;
+            default: break;
+        }
+    }
+    else if (g_ucVofaBuf[_id_pos1] == 'K')
+    {
+        switch (g_ucVofaBuf[_id_pos2])
+        {
+            case '1': Chassis_WheelTrim[0] = _data; break;
+            case '2': Chassis_WheelTrim[1] = _data; break;
+            case '3': Chassis_WheelTrim[2] = _data; break;
+            case '4': Chassis_WheelTrim[3] = _data; break;
+            default: break;
+        }
+    }
+    /* 2026-12-02 新增：Pitch C 板 IMU 阻尼在线标定（不需要重烧）
+     *
+     *   PD=     阻尼增益 Gd（rad per rad/s）。**0 = 关闭**，建议 0.01~0.03。
+     *           等效阻尼力矩 = kp(130) * Gd：Gd=0.02 约等于额外加 2.6 N*m/(rad/s)，
+     *           这部分是绕开 MIT 打包 kd<=5.0 上限拿到的。
+     *   PX= PY= PZ=   pitch 轴在 IMU 机体系下的单位向量分量（默认 0/1/0，待实测确认）
+     *
+     * ★ 安全性：这套命令只能改「位置目标的微调量」，偏移被常量
+     *   PITCH_IMU_TRIM_MAX(0.05 rad) 限死，且最终目标还要过 4 道钳位，
+     *   所以即使轴向/符号填错，也不可能把云台推出 [-0.68, +0.04] rad。
+     */
+    else if (g_ucVofaBuf[_id_pos1] == 'P' && g_ucVofaBuf[_id_pos2] == 'D')
+    {
+        GimbalPitch_IMUDampGain = _data;
+    }
+    else if (g_ucVofaBuf[_id_pos1] == 'P' && g_ucVofaBuf[_id_pos2] == 'X')
+    {
+        GimbalPitch_IMUAxisX = _data;
+    }
+    else if (g_ucVofaBuf[_id_pos1] == 'P' && g_ucVofaBuf[_id_pos2] == 'Y')
+    {
+        GimbalPitch_IMUAxisY = _data;
+    }
+    else if (g_ucVofaBuf[_id_pos1] == 'P' && g_ucVofaBuf[_id_pos2] == 'Z')
+    {
+        GimbalPitch_IMUAxisZ = _data;
+    }
+    /* PU= 惯性稳定环角增益 (rad 目标 / rad 惯性角)
+     *   trim = -(PU*theta_hp + PD*w)，theta=INS.Roll 高通后的惯性俯仰角
+     *   闭环近似 theta_i = (ref + theta_base)/(1+PU)：PU=1 衰减一半，PU=3 衰减到 1/4
+     *   0 = 关闭（默认）。建议 0.5 -> 1 -> 2 -> 3 逐档试，看 INS.Roll 的 sd 是否下降。
+     *   ★ 若发现晃动反而变大，说明 para.pos 与 Roll 的符号关系相反，把 PU 取负号再试。 */
+    else if (g_ucVofaBuf[_id_pos1] == 'P' && g_ucVofaBuf[_id_pos2] == 'U')
+    {
+        GimbalPitch_IMUPosGain = _data;
+    }
+    /* PR= 把 pitch_ref 直接设成该值(rad)，用于受控阶跃试验
+     *     例：当前 -0.3286，发 PR=-0.3086 就是抬高 0.02 rad (1.15 deg)
+     *     会被夹在 [-0.68, +0.04] 内；摇杆回中时不会被覆盖。 */
+    else if (g_ucVofaBuf[_id_pos1] == 'P' && g_ucVofaBuf[_id_pos2] == 'R')
+    {
+        GimbalPitch_SetRefDirect(_data);
+    }
 
 
 
@@ -227,7 +371,7 @@ static void vofa_set_sram_data(uint8_t _head, float _data)
   * @return NULL
   * @retval NULL
   */
-void Debug_Init()
+void Debug_Init(void)
 {
 
     /*	初始化DMA通道	*/    //其实这是空闲中断的配置

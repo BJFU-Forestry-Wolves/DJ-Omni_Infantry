@@ -25,7 +25,8 @@
 #include "protocol_common.h"
 #include "periph_draw.h"
 #include "module_power.h"
-#include "periph_Ina226.h"
+#include "util_debug.h"
+#include "app_Debug.h"    /* Debug_InitPidTunables 的原型，缺这个会报 #223 隐式声明 */
 
 /**
  * 按依赖顺序完成硬件与控制模块初始化。
@@ -44,12 +45,13 @@ void Init_InitAll() {
     Can_InitFilterAndStart(&hcan1);
     Can_InitFilterAndStart(&hcan2);
 
-    /* 森林功率计 V1.4：CAN 已启动，接收端可以开始解析 0x2A0/0x2A1/0x2A2 */
-    Ina226_Init();
+    /* 2026-12-01：裁判系统暂停使用，USART6 交给 VOFA/Debug。
+     * 恢复裁判系统时把下面两行打开，并注释掉 Debug_Init()。 */
+//    Referee_InitReferee();
+//	Referee_Setup();
 
-    Referee_InitReferee();
-	Referee_Setup();
-
+	Debug_Init();      /* VOFA/Debug：USART6 RX 115200，接收上位机命令 */
+	Debug_InitPidTunables();  /* 把在线可调 PID 量对齐 sys_const，避免静默改掉增益 */
 	GimbalPitch_InitGimbalPitch();
 	GimbalYaw_InitGimbalYaw();
     Shooter_InitShooter();

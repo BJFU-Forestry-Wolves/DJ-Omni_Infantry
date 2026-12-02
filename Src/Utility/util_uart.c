@@ -23,9 +23,11 @@ void Uart_RxIdleCallback(UART_HandleTypeDef* huart) {
     if (huart == Const_Remote_UART_HANDLER) {
         Remote_RXCallback(huart);
     }
-    if (huart == Const_Referee_UART_HANDLER) {
-        Referee_RXCallback(huart);
-//		Debug_RXCallback(huart);
+    /* 2026-12-01：裁判系统暂停使用，USART6 的 RX 改由 VOFA/Debug 消费。
+     * 注意 Const_Referee_UART_HANDLER 和 Const_Debug_UART_HANDLER 都等于 &huart6，
+     * 两者只能二选一，否则同一帧会被解析两次。 */
+    if (huart == Const_Debug_UART_HANDLER) {
+        Debug_RXCallback(huart);
     }
 }
 

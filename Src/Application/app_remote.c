@@ -30,6 +30,32 @@
 
 #define REMOTE_TASK_PERIOD  1
 #define ENCODER_LIMIT 500
+
+/* 2026-12-02 遥控摇杆中位处理（修「小陀螺时车不原地转、朝一个方向平移」）
+ *
+ * 病根：Remote_CancelChannelOffset() 只做 ch - 1024，全程没有死区、也没有中位标定；
+ *       而小陀螺的车速解算是在【地面坐标系】里做的（module_chassis.c 的 Chassis_XTL
+ *       分支用 Chassis_Yaw_Rad 的 cos/sin 旋转）。于是摇杆中位只要偏 1~2 个 count，
+ *       就变成一个【在地面上方向恒定】的平移分量 —— 车一边自转一边朝固定方向滑。
+ *       实测换算：1 rpm 轮速约 5 mm/s，偏 1.4 rpm 就是 7 mm/s，60 秒能滑 40 cm。
+ *
+ * 做法：减法式死区（不是把小区间直接归零）：±DEADBAND 内输出 0，超出部分按
+ *       (v - DEADBAND) 连续给出 —— 没有阶跃、增益也不跳变，不会造成「一过死区就窜」。
+ *       DR16 满量程 ±660，6 count 只占 0.9%，手感上察觉不到。
+ *
+ * 注意：本函数只处理"中位附近"，满量程线性度不变；如以后换遥控器或发现中位仍在漂，
+ *       改 REMOTE_STICK_DEADBAND 一个数即可，不需要动调用点。
+ */
+#define REMOTE_STICK_DEADBAND   6.0f
+
+static float Remote_StickWithDeadband(int16_t ch) {
+    float v = (float)ch;
+
+    if (v >   REMOTE_STICK_DEADBAND) return v - REMOTE_STICK_DEADBAND;
+    if (v <  -REMOTE_STICK_DEADBAND) return v + REMOTE_STICK_DEADBAND;
+    return 0.0f;
+}
+
 Remote_RemoteControlTypeDef Remote_remoteControlData;
 Math_SlopeParamTypeDef Remote_ChassisFBSlope;
 PID_GimbalYawVisionTypeDef Gimbal_YawVisionPID;
@@ -186,7 +212,7 @@ void Remote_RemoteShooterModeSet() {
 		gimbalyaw->output_state = 1;
     Protocol_DataTypeDef *buscomm = Protocol_GetBusDataPtr();
 	float yaw_single_inc = PID_GimbalYawVisionPID_Calc(&Gimbal_YawVisionPID, visionDataGet.yaw_angle.yaw_predict);
-	float yaw_total_add = (float)data->remote.ch[2] * -Const_WHEELLEG_REMOTE_YAW_GAIN+yaw_single_inc;
+	float yaw_total_add = Remote_StickWithDeadband(data->remote.ch[2]) * -Const_WHEELLEG_REMOTE_YAW_GAIN+yaw_single_inc;
 	buscomm->yaw_ref += yaw_total_add;
 	testvision =yaw_total_add;
 	testvision2 = yaw_single_inc;
@@ -201,7 +227,7 @@ void Remote_RemoteShooterModeSet() {
 	
 	
 		Chassis_SetChassisMode(Chassis_SEP);
-		Chassis_SetChassisRef((float)data->remote.ch[1]  , (float)data->remote.ch[0] , 0);
+		Chassis_SetChassisRef(Remote_StickWithDeadband(data->remote.ch[1])  , Remote_StickWithDeadband(data->remote.ch[0]) , 0);
 		
 		
 }
@@ -230,11 +256,13 @@ void Remote_RemoteProcess() {
         case Remote_SWITCH_UP: {
 	        gimbalpitch->output_state = 1;
 	        gimbalyaw->output_state = 1;
+			   Shooter_ChangeShooterMode(Shoot_NULL);
+            Shooter_ChangeFeederMode(Feeder_FINISH);
 	        Chassis_SetChassisMode(Chassis_FOLLOW);
 					last_encoder_angle=encoder_angle;
 					encoder_angle=(float)(Motor_YawMotor.encoder.limited_angle - CHASSIS_YAW_ANGLE_OFFSET);
-	        Chassis_SetChassisRef((float)data->remote.ch[1]  , (float)data->remote.ch[0] ,encoder_angle); //(float)(Motor_YawMotor.encoder.limited_angle - CHASSIS_YAW_ANGLE_OFFSET));
-          buscomm->yaw_ref += Gimbal_LimitYaw((float)data->remote.ch[2] * -Const_WHEELLEG_REMOTE_YAW_GAIN);
+	        Chassis_SetChassisRef(Remote_StickWithDeadband(data->remote.ch[1])  , Remote_StickWithDeadband(data->remote.ch[0]) ,encoder_angle); //(float)(Motor_YawMotor.encoder.limited_angle - CHASSIS_YAW_ANGLE_OFFSET));
+          buscomm->yaw_ref += Gimbal_LimitYaw(Remote_StickWithDeadband(data->remote.ch[2]) * -Const_WHEELLEG_REMOTE_YAW_GAIN);
 		      GimbalYaw_SetYawRef(buscomm->yaw_ref);
           float pitch_ref;
           pitch_ref = (float)data->remote.ch[3] * REMOTE_DMPITCH_ANGLE+(float)visionDataGet.pitch_angle.pitch_predict*0.01f*0.002f;
@@ -245,11 +273,12 @@ void Remote_RemoteProcess() {
         case Remote_SWITCH_MIDDLE: {
 	        gimbalpitch->output_state = 1;
 	        gimbalyaw->output_state = 1;
+			Shooter_ChangeShooterMode(Shoot_FAST); 
 	        Chassis_SetChassisMode(Chassis_SEP);
 					last_encoder_angle=encoder_angle;
 					encoder_angle=(float)(Motor_YawMotor.encoder.limited_angle - CHASSIS_YAW_ANGLE_OFFSET);
-	        Chassis_SetChassisRef((float)data->remote.ch[1]  , (float)data->remote.ch[0] ,(float)data->remote.ch[2]); //(float)(Motor_YawMotor.encoder.limited_angle - CHASSIS_YAW_ANGLE_OFFSET));
-          buscomm->yaw_ref += Gimbal_LimitYaw((float)data->remote.ch[2] * -Const_WHEELLEG_REMOTE_YAW_GAIN);
+	        Chassis_SetChassisRef(Remote_StickWithDeadband(data->remote.ch[1])  , Remote_StickWithDeadband(data->remote.ch[0]) ,Remote_StickWithDeadband(data->remote.ch[2])); //(float)(Motor_YawMotor.encoder.limited_angle - CHASSIS_YAW_ANGLE_OFFSET));
+          buscomm->yaw_ref += Gimbal_LimitYaw(Remote_StickWithDeadband(data->remote.ch[2]) * -Const_WHEELLEG_REMOTE_YAW_GAIN);
 		      GimbalYaw_SetYawRef(buscomm->yaw_ref);
           float pitch_ref;
           pitch_ref = (float)data->remote.ch[3] * REMOTE_DMPITCH_ANGLE;
@@ -263,9 +292,12 @@ void Remote_RemoteProcess() {
 	          gimbalyaw->output_state = 1;
 		        Chassis_SetChassisYawAngle(Motor_YawMotor.encoder.limited_angle,CHASSIS_YAW_ANGLE_OFFSET);
 		        Chassis_SetChassisMode(Chassis_XTL);
-		        Chassis_SetChassisRef((float)data->remote.ch[1]  , (float)data->remote.ch[0] , CHASSIS_XTL_WZ);
-          buscomm->yaw_ref += (float)data->remote.ch[2] * -Const_WHEELLEG_REMOTE_YAW_GAIN;
+		        Chassis_SetChassisRef(Remote_StickWithDeadband(data->remote.ch[1])  , Remote_StickWithDeadband(data->remote.ch[0]) , CHASSIS_XTL_WZ);
+          buscomm->yaw_ref += Remote_StickWithDeadband(data->remote.ch[2]) * -Const_WHEELLEG_REMOTE_YAW_GAIN;
 		GimbalYaw_SetYawRef(buscomm->yaw_ref);
+			  Shooter_ChangeShooterMode(Shoot_FAST);
+            //Shooter_ChangeFeederMode(Feeder_FAST_CONTINUE);
+					Shooter_ChangeFeederMode(Feeder_FAST_CONTINUE);
     float pitch_ref;
     pitch_ref = (float)data->remote.ch[3] * REMOTE_DMPITCH_ANGLE;
 	float cospitch = pitch_ref*PI/180;   //角度转为弧度

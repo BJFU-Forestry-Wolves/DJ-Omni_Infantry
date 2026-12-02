@@ -30,11 +30,65 @@ volatile float Chassis_XtlCompVy = 0.00f;
 
 /*
  * 每轮常值偏置（修四轮跟随差），单位同轮速目标
- * 取值 = 目标 - 实测均值，默认值来自 2026-11-10 VarScope 采集：
- *   Wz 目标 -120，实测 FR/FL/BL/BR = -119.93 / -119.18 / -119.23 / -119.94
- * 轮序：0=前右 1=前左 2=后左 3=后右
+ *
+ * 2026-12-02 重标定（新电池 + 温度变化后，12-01 的标定已经不匹配）：
+ *   工况：小陀螺，Chassis_Wz=120，摇杆居中（已过 6 count 死区），连续 60 s / 13296 帧
+ *   证据：四轮实测(中位) FR -120.842 / FL -119.842 / BL -118.842 / BR -120.737
+ *         反解实际运动：Vx=+0.72 rpm(5.8 mm/s)、Vy=+0.29 rpm(2.3 mm/s)
+ *         合漂移 6.2 mm/s = 37 cm/分钟（10 秒窗口 sd 仅 0.057 rpm，约 20 sigma，可信）
+ *         实车现象「小陀螺时车边走边朝固定方向平移」量级完全吻合。
+ *   修法：bias_i' = -Wz / ((实测_i/指令_i) * trim_i) + Wz
+ *   => 旧 { -0.07, -0.82, -0.77, -0.06 }  新 { 0.77, -0.98, -1.95, 0.67 }
+ *   轮序：{ 右前 FR, 左前 FL, 左后 BL, 右后 BR }
+ *
+ * 注意：本偏置在 -120 rpm 小陀螺工况下精确（现有设计就是单点标定）。
+ *      换轮子/电机/电池后请重标；在线可用 VOFA 命令 B1= B2= B3= B4= 直接改，
+ *      不需要重烧（Chassis_WheelBias 是 volatile）。
  */
-volatile float Chassis_WheelBias[4] = { -0.07f, -0.82f, -0.77f, -0.06f };
+volatile float Chassis_WheelBias[4] = { 0.77f, -0.98f, -1.95f, 0.67f };
+
+/*
+ * 四轮老化增益补偿（乘性，无量纲）
+ *
+ * 为什么用乘法而不是加法：老化导致同样轮速指令下实测转速【按比例】偏低，
+ * 乘性增益在其它转速下也大致成立；而 Chassis_WheelBias 那种加常数只在标定点附近有效。
+ *
+ * 标定来源：2026-12-01 用命令行 OpenOCD 采集（方法见 MDK-ARM/varscope/实时采集手册.md）
+ *   条件：小陀螺 Chassis_XTL，Wz 指令 +120，右摇杆居中，662 样本，全程 Vx=Vy=0.000
+ *   轮子   目标均值     实测均值    跟踪比    需要的增益 = 120 / |实测|
+ *   FR    -120.070    -116.877    0.9734    1.0267
+ *   FL    -120.818    -115.005    0.9519    1.0434
+ *   BL    -120.770    -115.062    0.9527    1.0429
+ *   BR    -120.060    -118.532    0.9873    1.0124
+ *   补偿前：四轮实测极差 3.53 rpm (2.94%)，实际转速只有 116.4 rpm（指令 120）
+ *   左侧 FL/BL 电流比右侧高约 65% -> 左侧老化更重，所以增益也最大
+ *
+ * 复测结果（2026-12-01 22:xx 同一固件，XTL / 摇杆居中 / Wz=120，575 干净样本）：
+ *   轮子   目标(含增益)   实测(补偿前)   实测(补偿后)   跟踪比(前->后)
+ *   FR     -123.259      -116.877      -120.876      0.9734 -> 0.9807
+ *   FL     -126.002      -115.005      -120.128      0.9519 -> 0.9534
+ *   BL     -125.901      -115.062      -119.137      0.9527 -> 0.9463
+ *   BR     -121.549      -118.532      -120.628      0.9873 -> 0.9924
+ *   四轮均值(=实际Wz) 116.37 -> 120.19（目标 120，误差 0.16%）
+ *   四轮静态极差 3.527 -> 1.740 rpm（改善 51%）
+ *   轮速反解绕圈半径 0.449 -> 0.205 mm（改善 54%）
+ *
+ * 注意：跟踪比几乎没变（BL 甚至略降），说明被控对象【非线性】——
+ *   目标放大 4% 实测只涨 0.2~1.6%，轮子/电机在 ~120rpm 已接近能力上限（饱和）。
+ *   所以本补偿能把四轮拉到同一转速，但无法把跟踪比拉回 1.0。
+ *
+ * 现在的瓶颈已不是静态偏差：四轮静态极差 1.74 rpm，而四轮抖动(标准差)均值 2.67 rpm。
+ *   再细化本数组收益递减；要更稳应从 PID(kd / 积分权限) 或机械层面下手。
+ *
+ * 1.0 = 不补偿，改这里不需要动其它代码。
+ * volatile：可在 Keil Watch / VarScope 里在线调，不用重编译。
+ * 换轮子/电机后请把四个值全部改回 1.0，否则会反向过冲。
+ * 使用时会被 LimitMaxMin 钳在 [TRIM_MIN, TRIM_MAX]，误填不会把轮子顶飞。
+ */
+volatile float Chassis_WheelTrim[4] = { 1.0267f, 1.0434f, 1.0429f, 1.0124f };
+
+#define Const_Chassis_TRIM_MAX  1.25f
+#define Const_Chassis_TRIM_MIN  0.80f
 
 void Chassis_InitChassis(){
 		Chassis_ChassisTypeDef *chassis = Chassis_ChassisPtr();
@@ -246,6 +300,21 @@ void Chassis_SetChassisRef(float RC_Vx,float RC_Vy,float RC_Wz){
 			chassis_status->Chassis_FontLeft_Speed  += Chassis_WheelBias[1];
 			chassis_status->Chassis_BackLeft_Speed  += Chassis_WheelBias[2];
 			chassis_status->Chassis_BackRight_Speed += Chassis_WheelBias[3];
+
+		/* 四轮老化增益补偿：乘性，取值的依据见 Chassis_WheelTrim 定义处注释。
+		 * 顺序很重要：先加常值偏置再乘增益 —— 标定时测得的正是
+		 * 「(解算值 + 偏置) -> 实测转速」这条线性关系。 */
+		{
+			float trim[4];
+			for (int i = 0; i < 4; i++) {
+				trim[i] = Chassis_WheelTrim[i];
+				LimitMaxMin(trim[i], Const_Chassis_TRIM_MAX, Const_Chassis_TRIM_MIN);
+			}
+			chassis_status->Chassis_FontRight_Speed *= trim[0];
+			chassis_status->Chassis_FontLeft_Speed  *= trim[1];
+			chassis_status->Chassis_BackLeft_Speed  *= trim[2];
+			chassis_status->Chassis_BackRight_Speed *= trim[3];
+		}
 		}
 }
 

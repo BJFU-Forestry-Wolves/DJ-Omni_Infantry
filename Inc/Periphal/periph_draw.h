@@ -102,17 +102,17 @@ void Referee_DrawingBufferPushDummy(void) ;
 void Referee_DrawingBufferFlush(void);
 void Referee_DrawingBufferPush(graphic_data_struct_t *pgraph);
 
-void Referee_UpdateAimLine();
-void Referee_SetupAimLine();
-void Draw_ClearAll();
+void Referee_UpdateAimLine(void);
+void Referee_SetupAimLine(void);
+void Draw_ClearAll(void);
 void Draw_AddLine(uint32_t graph_id, uint8_t layer, Draw_Color color, uint8_t width, 
                   uint16_t start_x, uint16_t start_y, uint16_t end_x, uint16_t end_y);
 	
 
-void Referee_Update();
-void Referee_Setup();
+void Referee_Update(void);
+void Referee_Setup(void);
 void Referee_SetAimMode(uint8_t mode);
-void Referee_SetupModeDisplay();
+void Referee_SetupModeDisplay(void);
 
 
 uint32_t Referee_PackGraphicData(graphic_data_struct_t *pgraph, uint32_t graph_id, 
